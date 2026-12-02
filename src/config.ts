@@ -145,6 +145,14 @@ export function buildConfig(config: Record<string, string | undefined>) {
       coinbaseApiKey: config.COINBASE_API_KEY || process.env.COINBASE_API_KEY!,
       coinbaseApiSecret:
         config.COINBASE_API_SECRET || process.env.COINBASE_API_SECRET!,
+      onrampAllowedOrigins: (
+        config.ONRAMP_ALLOWED_ORIGINS ||
+        process.env.ONRAMP_ALLOWED_ORIGINS ||
+        ""
+      )
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
     },
   };
 }

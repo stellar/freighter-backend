@@ -1267,6 +1267,75 @@ describe("API routes", () => {
       );
       await server.close();
     });
+
+    describe("origin allowlist", () => {
+      const CHROME_ORIGIN =
+        "chrome-extension://bcacfldlkkdogcmkkibnjlakofdplcbk";
+      const FIREFOX_ORIGIN =
+        "moz-extension://3f1c2b4a-9d8e-4f7a-b6c5-1a2b3c4d5e6f";
+
+      const preflight = async (origin: string, path = "/onramp/token") => {
+        const server = await getDevServer();
+        const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
+        const response = await fetch(url, {
+          method: "OPTIONS",
+          headers: {
+            Origin: origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+          },
+        });
+        await server.close();
+        return response.headers.get("access-control-allow-origin");
+      };
+
+      const mint = async (origin?: string) => {
+        const fetchSpy = jest
+          .spyOn(OnrampHelpers, "fetchOnrampSessionToken")
+          .mockResolvedValue({ data: { token: "token" }, error: null });
+        const server = await getDevServer();
+        const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1/onramp/token`;
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Forwarded-For": "203.0.113.42",
+            ...(origin ? { Origin: origin } : {}),
+          },
+          body: JSON.stringify({ address: "GFOO" }),
+        });
+        await server.close();
+        const called = fetchSpy.mock.calls.length > 0;
+        fetchSpy.mockRestore();
+        return { status: response.status, called };
+      };
+
+      it("does not grant CORS to an arbitrary website", async () => {
+        expect(await preflight("https://evil.example")).toBeNull();
+      });
+
+      it("grants CORS to the Chrome and Firefox extension origins", async () => {
+        expect(await preflight(CHROME_ORIGIN)).toEqual(CHROME_ORIGIN);
+        expect(await preflight(FIREFOX_ORIGIN)).toEqual(FIREFOX_ORIGIN);
+      });
+
+      it("keeps wildcard CORS on other routes", async () => {
+        expect(await preflight("https://evil.example", "/ping")).toEqual("*");
+      });
+
+      it("returns 403 without calling Coinbase for a disallowed origin", async () => {
+        expect(await mint("https://evil.example")).toEqual({
+          status: 403,
+          called: false,
+        });
+      });
+
+      it("allows extension origins and requests with no Origin (mobile)", async () => {
+        expect((await mint(CHROME_ORIGIN)).status).toEqual(200);
+        expect((await mint(FIREFOX_ORIGIN)).status).toEqual(200);
+        expect((await mint()).status).toEqual(200);
+      });
+    });
   });
 
   describe("/simulate-token-transfer", () => {
