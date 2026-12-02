@@ -3,7 +3,12 @@ import * as StellarSdk from "stellar-sdk";
 import { NetworkNames } from "../validate";
 import { Logger } from "pino";
 import { getSdk } from "../stellar";
-import { getContractSpec, getServer, simulateTx } from "./network";
+import {
+  getContractSpec,
+  getInstanceExecutable,
+  getServer,
+  simulateTx,
+} from "./network";
 import { StellarRpcConfig } from "../../config";
 
 // https://github.com/stellar/soroban-examples/blob/main/token/src/contract.rs
@@ -345,20 +350,16 @@ const isSacContractExecutable = async (
 
   const server = await getServer(network, stellarRpcConfig);
   const instance = new Sdk.Contract(contractId).getFootprint();
-  const ledgerKeyContractCode = instance.toXDR("base64");
+  const ledgerKeyContractCode = instance.toXdr("base64");
 
   const { entries } = await server.getLedgerEntries(
-    xdr.LedgerKey.fromXDR(ledgerKeyContractCode, "base64"),
+    xdr.LedgerKey.fromXdr(ledgerKeyContractCode, "base64"),
   );
 
   if (entries && entries.length) {
-    const parsed = entries[0].val;
-    const executable = parsed.contractData().val().instance().executable();
+    const executable = getInstanceExecutable(entries[0].val);
 
-    return (
-      executable.switch().name ===
-      xdr.ContractExecutableType.contractExecutableStellarAsset().name
-    );
+    return executable.type === "contractExecutableStellarAsset";
   }
 
   return false;
@@ -392,25 +393,35 @@ const getOpArgs = (
 ) => {
   const Sdk = getSdk(StellarSdk.Networks[network]);
 
-  let amount: number;
+  // a value we can't decode is left undefined instead of throwing
+  const toAddress = (scVal: StellarSdk.xdr.ScVal) => {
+    try {
+      return Sdk.Address.fromScVal(scVal).toString();
+    } catch (error) {
+      return undefined;
+    }
+  };
+  const toAmount = (scVal: StellarSdk.xdr.ScVal) => {
+    try {
+      return Sdk.scValToNative(scVal).toString() as string;
+    } catch (error) {
+      return undefined;
+    }
+  };
+
+  let amount: number | string | undefined;
   let from;
   let to;
 
   switch (fnName) {
     case SorobanTokenInterface.transfer:
-      from = Sdk.StrKey.encodeEd25519PublicKey(
-        args[0].address().accountId().ed25519(),
-      );
-      to = Sdk.StrKey.encodeEd25519PublicKey(
-        args[1].address().accountId().ed25519(),
-      );
-      amount = Sdk.scValToNative(args[2]).toString();
+      from = toAddress(args[0]);
+      to = toAddress(args[1]);
+      amount = toAmount(args[2]);
       break;
     case SorobanTokenInterface.mint:
-      to = Sdk.StrKey.encodeEd25519PublicKey(
-        args[0].address().accountId().ed25519(),
-      );
-      amount = Sdk.scValToNative(args[1]).toString();
+      to = toAddress(args[0]);
+      amount = toAmount(args[1]);
       break;
     default:
       amount = 0;

@@ -25,6 +25,8 @@ import {
   isContractId,
   isPubKey,
   isNetwork,
+  isTransferAddress,
+  isTransferAmount,
   NetworkNames,
   isValidTokenString,
 } from "../helper/validate";
@@ -1349,14 +1351,14 @@ export async function initApiServer(
                 `Unknown network passphrase: ${network_passphrase}`,
               );
             }
-            const tx = Sdk.TransactionBuilder.fromXDR(xdr, network_passphrase);
+            const tx = Sdk.TransactionBuilder.fromXdr(xdr, network_passphrase);
             const server = await getServer(networkName, stellarRpcConfig);
 
             const simulationResponse = await server.simulateTransaction(tx);
             const preparedTransaction = Sdk.rpc
               .assembleTransaction(tx, simulationResponse)
               .build()
-              .toXDR();
+              .toXdr();
 
             const data = {
               simulationResponse,
@@ -1392,7 +1394,25 @@ export async function initApiServer(
               pub_key: { type: "string" },
               memo: { type: "string" },
               fee: { type: "string" },
-              params: { type: "object" },
+              params: {
+                type: "object",
+                properties: {
+                  destination: {
+                    type: "string",
+                    validator: [
+                      isTransferAddress,
+                      () => ERROR.INVALID_TRANSFER_DESTINATION,
+                    ],
+                  },
+                  amount: {
+                    type: ["string", "number"],
+                    validator: [
+                      isTransferAmount,
+                      () => ERROR.INVALID_TRANSFER_AMOUNT,
+                    ],
+                  },
+                },
+              },
               network_passphrase: { type: "string" },
             },
           },
@@ -1458,13 +1478,12 @@ export async function initApiServer(
 
                 for (const auth of auths) {
                   if (
-                    auth.credentials().switch() !==
-                    Sdk.xdr.SorobanCredentialsType.sorobanCredentialsSourceAccount()
+                    auth.credentials.type !== "sorobanCredentialsSourceAccount"
                   ) {
                     throw new Error(ERROR.ACCOUNT_NOT_SOURCE);
                   }
 
-                  if (auth.rootInvocation().subInvocations().length) {
+                  if (auth.rootInvocation.subInvocations.length) {
                     throw new Error(ERROR.AUTH_SUB_INVOCATIONS);
                   }
                 }
@@ -1473,7 +1492,7 @@ export async function initApiServer(
 
             const data = {
               simulationResponse,
-              preparedTransaction: built.toXDR(),
+              preparedTransaction: built.toXdr(),
             };
             reply.code(200).send(data);
           } catch (error) {

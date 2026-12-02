@@ -1,14 +1,27 @@
-import { Horizon, Keypair, Networks, scValToNative, xdr } from "stellar-sdk";
+import {
+  Address,
+  Horizon,
+  Keypair,
+  Networks,
+  scValToNative,
+  xdr,
+} from "stellar-sdk";
 import BigNumber from "bignumber.js";
 
-import { mutation } from "./queries";
+import { mutation, query } from "./queries";
 import {
+  buildTransferHostFnXdr,
   mockMercuryClient,
   queryMockResponse,
   pubKey,
   contractDataEntryValXdr,
+  invokeHostFnFixture,
+  muxedContractFixture,
 } from "../../helper/test-helper";
-import { transformAccountBalancesCurrentData } from "./helpers/transformers";
+import {
+  transformAccountBalancesCurrentData,
+  transformAccountHistory,
+} from "./helpers/transformers";
 import { ERROR_MESSAGES } from ".";
 import { ERROR } from "../../helper/error";
 import * as SorobanRpcHelper from "../../helper/soroban-rpc/token";
@@ -33,13 +46,106 @@ describe("Mercury Service", () => {
     expect(payment.amount).toEqual("5");
   });
 
+  it("decodes invoke host function history entries to the contract ID and transfer parties", async () => {
+    const { data } = await mockMercuryClient.getAccountHistory(
+      pubKey,
+      "TESTNET",
+      true,
+    );
+    const invocations = (data || []).filter(
+      (d) => d.type === "invoke_host_function",
+    ) as unknown as {
+      transaction_attr: {
+        contractId: string;
+        fnName: string;
+        args: { from?: string; to?: string; amount: string | number };
+      };
+    }[];
+
+    expect(invocations).toHaveLength(1);
+    expect(invocations[0].transaction_attr).toMatchObject({
+      contractId: invokeHostFnFixture.contractId,
+      fnName: invokeHostFnFixture.fnName,
+      args: {
+        from: invokeHostFnFixture.from,
+        to: invokeHostFnFixture.to,
+        amount: invokeHostFnFixture.amount,
+      },
+    });
+  });
+
+  describe("account history with protocol-30 addresses", () => {
+    const W_ADDR = muxedContractFixture.muxed;
+    const historyResponse = queryMockResponse[query.getAccountHistory];
+    const baseEdge = historyResponse.invokeHostFnByPublicKey!.edges[0];
+
+    const transferEdge = (to: string, opId: string) => ({
+      node: {
+        ...baseEdge.node,
+        opId,
+        hostFunction: buildTransferHostFnXdr(to, "42"),
+      },
+    });
+
+    const transformInvocations = async (edges: unknown[]) => {
+      const history = await transformAccountHistory(
+        {
+          data: {
+            ...historyResponse,
+            invokeHostFnByPublicKey: { edges },
+          },
+        } as any,
+        "TESTNET",
+      );
+      return history.filter(
+        (op) => op.type === "invoke_host_function",
+      ) as unknown as {
+        id: string;
+        transaction_attr: {
+          args?: { from?: string; to?: string; amount: string | number };
+        };
+      }[];
+    };
+
+    it("decodes a transfer to a muxed contract as a W address", async () => {
+      const [op] = await transformInvocations([transferEdge(W_ADDR, "1")]);
+      expect(op.transaction_attr.args).toEqual({
+        from: invokeHostFnFixture.from,
+        to: W_ADDR,
+        amount: "42",
+      });
+    });
+
+    it("drops only the entry whose contract address cannot be decoded", async () => {
+      // valid XDR can't carry an undecodable address, so make the decoder
+      // throw for the first edge
+      const spy = jest
+        .spyOn(Address, "fromScAddress")
+        .mockImplementationOnce(() => {
+          throw new Error("Unsupported address type");
+        });
+      try {
+        const invocations = await transformInvocations([
+          transferEdge(invokeHostFnFixture.to, "1"),
+          transferEdge(W_ADDR, "2"),
+        ]);
+        expect(invocations).toHaveLength(1);
+        expect(invocations[0].id).toEqual("2");
+        expect(invocations[0].transaction_attr.args?.to).toEqual(W_ADDR);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
   it("can build a balance ledger key for a pub key", async () => {
     const ledgerKey = mockMercuryClient.tokenBalanceKey(pubKey, "TESTNET");
-    const scVal = xdr.ScVal.fromXDR(
-      Buffer.from(ledgerKey, "base64"),
-    ).value() as xdr.ScVal[];
+    const scVal = xdr.expectUnionVariant(
+      xdr.ScVal.fromXdr(ledgerKey, "base64"),
+      "scvVec",
+    ).vec;
 
-    const [scValBalance, scValAddress] = scVal;
+    const [scValBalance, scValAddress] = scVal ?? [];
     const balance = scValToNative(scValBalance);
     const address = scValToNative(scValAddress);
     expect([balance, address]).toEqual(["Balance", pubKey]);
@@ -412,7 +518,7 @@ describe("Mercury Service", () => {
             .trustlinesByPublicKey,
           {
             balance: 100019646386,
-            asset: asset.toXDR("base64"),
+            asset: asset.toXdr("base64"),
             limit: 1,
             accountId: pubKey,
           },
