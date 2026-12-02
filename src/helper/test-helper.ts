@@ -770,7 +770,7 @@ export const makeAddressProof = (
   };
   const canonical = canonicalizeJson(claims);
   const sig = kp.sign(encodeSep53Message(ADDRESS_PROOF_DOMAIN + canonical));
-  return `${Buffer.from(canonical, "utf8").toString("base64url")}.${sig.toString("base64url")}`;
+  return `${Buffer.from(canonical, "utf8").toString("base64url")}.${Buffer.from(sig).toString("base64url")}`;
 };
 
 export {

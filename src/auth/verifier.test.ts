@@ -40,8 +40,10 @@ describe("address-proof primitives", () => {
 
 const PATH = "/api/v1/onramp/token";
 const NOW = 1_700_000_000;
-const b64url = (s: string | Buffer) =>
-  (typeof s === "string" ? Buffer.from(s, "utf8") : s).toString("base64url");
+const b64url = (s: string | Uint8Array) =>
+  (typeof s === "string" ? Buffer.from(s, "utf8") : Buffer.from(s)).toString(
+    "base64url",
+  );
 
 // Mints a proof and returns the full request body carrying it in the
 // `address_proof` field. body_hash commits to `businessBody` (the request body

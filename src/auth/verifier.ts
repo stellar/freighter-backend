@@ -23,11 +23,13 @@ export const sha256Hex = (data: string): string =>
   createHash("sha256").update(data, "utf8").digest("hex");
 
 export const encodeSep53Message = (message: string): Buffer =>
-  hash(
-    Buffer.concat([
-      Buffer.from(SIGN_MESSAGE_PREFIX, "utf8"),
-      Buffer.from(message, "utf8"),
-    ]),
+  Buffer.from(
+    hash(
+      Buffer.concat([
+        Buffer.from(SIGN_MESSAGE_PREFIX, "utf8"),
+        Buffer.from(message, "utf8"),
+      ]),
+    ),
   );
 
 export const ADDRESS_PROOF_MAX_AGE_S = 15;
