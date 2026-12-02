@@ -1289,12 +1289,12 @@ describe("API routes", () => {
         return response.headers.get("access-control-allow-origin");
       };
 
-      const mint = async (origin?: string) => {
+      const mint = async (origin?: string, path = "/onramp/token") => {
         const fetchSpy = jest
           .spyOn(OnrampHelpers, "fetchOnrampSessionToken")
           .mockResolvedValue({ data: { token: "token" }, error: null });
         const server = await getDevServer();
-        const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1/onramp/token`;
+        const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
         const response = await fetch(url, {
           method: "POST",
           headers: {
@@ -1325,6 +1325,15 @@ describe("API routes", () => {
 
       it("returns 403 without calling Coinbase for a disallowed origin", async () => {
         expect(await mint("https://evil.example")).toEqual({
+          status: 403,
+          called: false,
+        });
+      });
+
+      // Fastify decodes %74 to "t" and routes here, but the CORS delegator compares
+      // the raw URL and falls back to "*"; the handler's Origin check must still block it.
+      it("returns 403 for a disallowed origin on a percent-encoded path", async () => {
+        expect(await mint("https://evil.example", "/onramp/%74oken")).toEqual({
           status: 403,
           called: false,
         });
