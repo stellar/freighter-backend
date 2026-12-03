@@ -11,25 +11,19 @@ const uri = `${requestMethod} ${requestHost}${requestPath}`;
 export interface CoinbaseConfig {
   coinbaseApiKey: string;
   coinbaseApiSecret: string;
-  // Browser origins allowed to call /onramp/token; empty uses the defaults below.
-  onrampAllowedOrigins?: string[];
 }
 
-// Chrome Web Store build of Freighter.
-export const DEFAULT_ONRAMP_ALLOWED_ORIGINS = [
-  "chrome-extension://bcacfldlkkdogcmkkibnjlakofdplcbk",
+// Matched by shape, not ID: Firefox gives every install a random UUID, and
+// Chrome IDs differ across the store, beta, PR preview, and unpacked builds.
+// Websites can't send these schemes, which is what this guards against.
+export const EXTENSION_ORIGINS = [
+  /^chrome-extension:\/\/[a-p]{32}$/,
+  /^moz-extension:\/\/[0-9a-f-]{36}$/,
 ];
-// Firefox gives every install a random moz-extension UUID, so it can only be matched by shape.
-export const FIREFOX_EXTENSION_ORIGIN = /^moz-extension:\/\/[0-9a-f-]{36}$/;
 
 // Non-browser clients (the mobile app) send no Origin header and are allowed.
-export const isAllowedOnrampOrigin = (
-  origin: string | undefined,
-  allowedOrigins: string[],
-): boolean =>
-  origin === undefined ||
-  allowedOrigins.includes(origin) ||
-  FIREFOX_EXTENSION_ORIGIN.test(origin);
+export const isAllowedOnrampOrigin = (origin: string | undefined): boolean =>
+  origin === undefined || EXTENSION_ORIGINS.some((re) => re.test(origin));
 
 // Loopback, link-local, and unique-local (RFC1918 + IPv6 ULA) addresses.
 // Used to detect when the trustProxy chain is misconfigured — request.ip

@@ -53,8 +53,7 @@ import {
   isLikelyInternalIp,
   isAllowedOnrampOrigin,
   CoinbaseConfig,
-  DEFAULT_ONRAMP_ALLOWED_ORIGINS,
-  FIREFOX_EXTENSION_ORIGIN,
+  EXTENSION_ORIGINS,
 } from "../helper/onramp";
 import Blockaid from "@blockaid/client";
 import { PriceClient } from "../service/prices";
@@ -134,15 +133,10 @@ export async function initApiServer(
 
   server.register(helmet, { global: true });
   const onrampTokenPath = `/api/${API_VERSION}/onramp/token`;
-  const onrampAllowedOrigins = coinbaseConfig.onrampAllowedOrigins?.length
-    ? coinbaseConfig.onrampAllowedOrigins
-    : DEFAULT_ONRAMP_ALLOWED_ORIGINS;
   await server.register(cors, {
     delegator: (req, callback) => {
       if (req.url?.split("?")[0] === onrampTokenPath) {
-        callback(null, {
-          origin: [...onrampAllowedOrigins, FIREFOX_EXTENSION_ORIGIN],
-        });
+        callback(null, { origin: EXTENSION_ORIGINS });
         return;
       }
       callback(null, { origin: "*" });
@@ -1536,9 +1530,7 @@ export async function initApiServer(
           reply,
         ) => {
           // CORS only hides the response from other sites; this stops the mint itself.
-          if (
-            !isAllowedOnrampOrigin(request.headers.origin, onrampAllowedOrigins)
-          ) {
+          if (!isAllowedOnrampOrigin(request.headers.origin)) {
             return reply.code(403).send({ error: "Origin not allowed" });
           }
           const { address } = request.body;

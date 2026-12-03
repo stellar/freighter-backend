@@ -1271,6 +1271,8 @@ describe("API routes", () => {
     describe("origin allowlist", () => {
       const CHROME_ORIGIN =
         "chrome-extension://bcacfldlkkdogcmkkibnjlakofdplcbk";
+      const CHROME_BETA_ORIGIN =
+        "chrome-extension://kcigoalhjaghfigblagmiopnefgenfjb";
       const FIREFOX_ORIGIN =
         "moz-extension://3f1c2b4a-9d8e-4f7a-b6c5-1a2b3c4d5e6f";
 
@@ -1339,8 +1341,19 @@ describe("API routes", () => {
         });
       });
 
+      it("returns 403 for origins that only resemble an extension", async () => {
+        for (const origin of [
+          "https://chrome-extension.example",
+          "chrome-extension://not-a-real-id",
+          `${CHROME_ORIGIN}.evil.example`,
+        ]) {
+          expect(await mint(origin)).toEqual({ status: 403, called: false });
+        }
+      });
+
       it("allows extension origins and requests with no Origin (mobile)", async () => {
         expect((await mint(CHROME_ORIGIN)).status).toEqual(200);
+        expect((await mint(CHROME_BETA_ORIGIN)).status).toEqual(200);
         expect((await mint(FIREFOX_ORIGIN)).status).toEqual(200);
         expect((await mint()).status).toEqual(200);
       });
