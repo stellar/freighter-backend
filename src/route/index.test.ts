@@ -1278,38 +1278,47 @@ describe("API routes", () => {
 
       const preflight = async (origin: string, path = "/onramp/token") => {
         const server = await getDevServer();
-        const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
-        const response = await fetch(url, {
-          method: "OPTIONS",
-          headers: {
-            Origin: origin,
-            "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "content-type",
-          },
-        });
-        await server.close();
-        return response.headers.get("access-control-allow-origin");
+        try {
+          const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
+          const response = await fetch(url, {
+            method: "OPTIONS",
+            headers: {
+              Origin: origin,
+              "Access-Control-Request-Method": "POST",
+              "Access-Control-Request-Headers": "content-type",
+            },
+          });
+          return response.headers.get("access-control-allow-origin");
+        } finally {
+          await server.close();
+        }
       };
 
       const mint = async (origin?: string, path = "/onramp/token") => {
         const fetchSpy = jest
           .spyOn(OnrampHelpers, "fetchOnrampSessionToken")
           .mockResolvedValue({ data: { token: "token" }, error: null });
-        const server = await getDevServer();
-        const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
-        const response = await fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Forwarded-For": "203.0.113.42",
-            ...(origin ? { Origin: origin } : {}),
-          },
-          body: JSON.stringify({ address: "GFOO" }),
-        });
-        await server.close();
-        const called = fetchSpy.mock.calls.length > 0;
-        fetchSpy.mockRestore();
-        return { status: response.status, called };
+        let server: Awaited<ReturnType<typeof getDevServer>> | undefined;
+        try {
+          server = await getDevServer();
+          const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
+          const response = await fetch(url, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Forwarded-For": "203.0.113.42",
+              ...(origin ? { Origin: origin } : {}),
+            },
+            body: JSON.stringify({ address: "GFOO" }),
+          });
+          return {
+            status: response.status,
+            called: fetchSpy.mock.calls.length > 0,
+          };
+        } finally {
+          await server?.close();
+          fetchSpy.mockRestore();
+        }
       };
 
       it("does not grant CORS to an arbitrary website", async () => {
