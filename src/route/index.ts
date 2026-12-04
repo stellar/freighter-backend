@@ -1553,8 +1553,13 @@ export async function initApiServer(
           const rawIp = request.ip;
           if (!isValidIp(rawIp)) {
             logger.warn(
-              { rawIp, socketRemote: request.socket.remoteAddress },
-              "onramp.token: request.ip is not a valid IP. No Coinbase session issued.",
+              {
+                rawIp,
+                xff: request.headers["x-forwarded-for"],
+                xRealIp: request.headers["x-real-ip"],
+                socketRemote: request.socket.remoteAddress,
+              },
+              "onramp.token: request.ip is not a valid IP. Refusing to issue an unbound Coinbase session.",
             );
             return reply.code(400).send({
               error:

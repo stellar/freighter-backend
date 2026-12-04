@@ -1380,11 +1380,7 @@ describe("API routes", () => {
   });
 
   describe("rate limit key", () => {
-    const remaining = async (
-      xff: string,
-      method = "GET",
-      path = "/ping",
-    ): Promise<{ status: number; remaining: string | null }> => {
+    const send = async (xff: string, method = "GET", path = "/ping") => {
       const response = await fetch(`${baseUrl}${path}`, {
         method,
         headers: {
@@ -1395,54 +1391,74 @@ describe("API routes", () => {
           ? { body: JSON.stringify({ address: "GFOO" }) }
           : {}),
       });
+      const remaining = response.headers.get("x-ratelimit-remaining");
+      expect(remaining).toMatch(/^\d+$/);
       return {
         status: response.status,
-        remaining: response.headers.get("x-ratelimit-remaining"),
+        remaining: Number(remaining),
+        body: await response.text(),
       };
     };
 
     let server: Awaited<ReturnType<typeof getDevServer>>;
     let baseUrl: string;
+    let fetchSpy: jest.SpyInstance;
     beforeEach(async () => {
+      fetchSpy = jest
+        .spyOn(OnrampHelpers, "fetchOnrampSessionToken")
+        .mockResolvedValue({ data: { token: "token" }, error: null });
       server = await getDevServer();
       baseUrl = `http://localhost:${(server?.server?.address() as any).port}/api/v1`;
     });
     afterEach(async () => {
+      fetchSpy.mockRestore();
       await server.close();
     });
 
     it("puts forwarded values that are not IPs in one shared bucket", async () => {
-      const first = await remaining("not-an-ip-1");
-      const second = await remaining("not-an-ip-2");
-      expect(Number(second.remaining)).toEqual(Number(first.remaining) - 1);
+      const first = await send("not-an-ip-1");
+      const second = await send("not-an-ip-2");
+      expect(second.remaining).toEqual(first.remaining - 1);
+    });
+
+    it("puts IPv6 zone IDs in the shared bucket", async () => {
+      const first = await send("2001:db8::1%r1");
+      const second = await send("2001:db8::1%r2");
+      expect(second.remaining).toEqual(first.remaining - 1);
     });
 
     it("keeps separate buckets for distinct valid IPs", async () => {
-      const first = await remaining("203.0.113.1");
-      const second = await remaining("203.0.113.2");
+      const first = await send("203.0.113.1");
+      const second = await send("203.0.113.2");
       expect(second.remaining).toEqual(first.remaining);
     });
 
-    it("applies the shared bucket to the /onramp/token route limit", async () => {
-      const first = await remaining("not-an-ip-1", "POST", "/onramp/token");
-      const second = await remaining("not-an-ip-2", "POST", "/onramp/token");
-      expect(Number(second.remaining)).toEqual(Number(first.remaining) - 1);
+    it.each([
+      ["2001:db8::1", "2001:DB8:0::1"],
+      ["203.0.113.5", "::ffff:203.0.113.5"],
+    ])("shares one bucket between %s and %s", async (a, b) => {
+      const first = await send(a);
+      const second = await send(b);
+      expect(second.remaining).toEqual(first.remaining - 1);
     });
 
-    it("returns 400 from /onramp/token without calling Coinbase when request.ip is not an IP", async () => {
-      const fetchSpy = jest.spyOn(OnrampHelpers, "fetchOnrampSessionToken");
-      try {
-        const { status } = await remaining(
-          "not-an-ip",
-          "POST",
-          "/onramp/token",
-        );
-        expect(status).toEqual(400);
-        expect(fetchSpy).not.toHaveBeenCalled();
-      } finally {
-        fetchSpy.mockRestore();
-      }
+    it("applies the shared bucket to the /onramp/token route limit", async () => {
+      const first = await send("not-an-ip-1", "POST", "/onramp/token");
+      const second = await send("not-an-ip-2", "POST", "/onramp/token");
+      expect(second.remaining).toEqual(first.remaining - 1);
     });
+
+    it.each(["not-an-ip", "203.0.113.5:443", "2001:db8::1%r1"])(
+      "returns 400 from /onramp/token without calling Coinbase for %s",
+      async (xff) => {
+        const { status, body } = await send(xff, "POST", "/onramp/token");
+        expect(status).toEqual(400);
+        expect(JSON.parse(body).error).toEqual(
+          "Could not determine client IP for Coinbase session binding",
+        );
+        expect(fetchSpy).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("/simulate-token-transfer", () => {
