@@ -6,6 +6,7 @@ import {
   queryMockResponse,
   pubKey,
   TEST_SOROBAN_TX,
+  testLogger,
 } from "../helper/test-helper";
 import { transformAccountHistory } from "../service/mercury/helpers/transformers";
 import { query } from "../service/mercury/queries";
@@ -1335,10 +1336,19 @@ describe("API routes", () => {
       });
 
       it("returns 403 without calling Coinbase for a disallowed origin", async () => {
-        expect(await mint("https://evil.example")).toEqual({
-          status: 403,
-          called: false,
-        });
+        const warnSpy = jest.spyOn(testLogger, "warn");
+        try {
+          expect(await mint("https://evil.example")).toEqual({
+            status: 403,
+            called: false,
+          });
+          expect(warnSpy).toHaveBeenCalledWith(
+            expect.objectContaining({ origin: "https://evil.example" }),
+            expect.stringMatching(/coinbase/i),
+          );
+        } finally {
+          warnSpy.mockRestore();
+        }
       });
 
       // Fastify decodes %74 to "t" and routes here, but the CORS delegator compares

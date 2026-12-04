@@ -1531,6 +1531,10 @@ export async function initApiServer(
         ) => {
           // CORS only hides the response from other sites; this stops the mint itself.
           if (!isAllowedOnrampOrigin(request.headers.origin)) {
+            logger.warn(
+              { origin: request.headers.origin, rawIp: request.ip },
+              "onramp.token: rejected request from disallowed origin. No Coinbase session issued.",
+            );
             return reply.code(403).send({ error: "Origin not allowed" });
           }
           const { address } = request.body;
