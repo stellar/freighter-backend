@@ -6,6 +6,7 @@ import {
   queryMockResponse,
   pubKey,
   TEST_SOROBAN_TX,
+  testLogger,
 } from "../helper/test-helper";
 import { transformAccountHistory } from "../service/mercury/helpers/transformers";
 import { query } from "../service/mercury/queries";
@@ -1266,6 +1267,115 @@ describe("API routes", () => {
         "Unable to retrieve token: Error: JWT generation failed",
       );
       await server.close();
+    });
+
+    describe("origin allowlist", () => {
+      const CHROME_ORIGIN =
+        "chrome-extension://bcacfldlkkdogcmkkibnjlakofdplcbk";
+      const CHROME_BETA_ORIGIN =
+        "chrome-extension://kcigoalhjaghfigblagmiopnefgenfjb";
+      const FIREFOX_ORIGIN =
+        "moz-extension://3f1c2b4a-9d8e-4f7a-b6c5-1a2b3c4d5e6f";
+
+      const preflight = async (origin: string, path = "/onramp/token") => {
+        const server = await getDevServer();
+        try {
+          const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
+          const response = await fetch(url, {
+            method: "OPTIONS",
+            headers: {
+              Origin: origin,
+              "Access-Control-Request-Method": "POST",
+              "Access-Control-Request-Headers": "content-type",
+            },
+          });
+          return response.headers.get("access-control-allow-origin");
+        } finally {
+          await server.close();
+        }
+      };
+
+      const mint = async (origin?: string, path = "/onramp/token") => {
+        const fetchSpy = jest
+          .spyOn(OnrampHelpers, "fetchOnrampSessionToken")
+          .mockResolvedValue({ data: { token: "token" }, error: null });
+        let server: Awaited<ReturnType<typeof getDevServer>> | undefined;
+        try {
+          server = await getDevServer();
+          const url = `http://localhost:${(server?.server?.address() as any).port}/api/v1${path}`;
+          const response = await fetch(url, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Forwarded-For": "203.0.113.42",
+              ...(origin ? { Origin: origin } : {}),
+            },
+            body: JSON.stringify({ address: "GFOO" }),
+          });
+          return {
+            status: response.status,
+            called: fetchSpy.mock.calls.length > 0,
+          };
+        } finally {
+          await server?.close();
+          fetchSpy.mockRestore();
+        }
+      };
+
+      it("does not grant CORS to an arbitrary website", async () => {
+        expect(await preflight("https://evil.example")).toBeNull();
+      });
+
+      it("grants CORS to the Chrome and Firefox extension origins", async () => {
+        expect(await preflight(CHROME_ORIGIN)).toEqual(CHROME_ORIGIN);
+        expect(await preflight(FIREFOX_ORIGIN)).toEqual(FIREFOX_ORIGIN);
+      });
+
+      it("keeps wildcard CORS on other routes", async () => {
+        expect(await preflight("https://evil.example", "/ping")).toEqual("*");
+      });
+
+      it("returns 403 without calling Coinbase for a disallowed origin", async () => {
+        const warnSpy = jest.spyOn(testLogger, "warn");
+        try {
+          expect(await mint("https://evil.example")).toEqual({
+            status: 403,
+            called: false,
+          });
+          expect(warnSpy).toHaveBeenCalledWith(
+            expect.objectContaining({ origin: "https://evil.example" }),
+            expect.stringMatching(/coinbase/i),
+          );
+        } finally {
+          warnSpy.mockRestore();
+        }
+      });
+
+      // Fastify decodes %74 to "t" and routes here, but the CORS delegator compares
+      // the raw URL and falls back to "*"; the handler's Origin check must still block it.
+      it("returns 403 for a disallowed origin on a percent-encoded path", async () => {
+        expect(await mint("https://evil.example", "/onramp/%74oken")).toEqual({
+          status: 403,
+          called: false,
+        });
+      });
+
+      it("returns 403 for origins that only resemble an extension", async () => {
+        for (const origin of [
+          "https://chrome-extension.example",
+          "chrome-extension://not-a-real-id",
+          `${CHROME_ORIGIN}.evil.example`,
+        ]) {
+          expect(await mint(origin)).toEqual({ status: 403, called: false });
+        }
+      });
+
+      it("allows extension origins and requests with no Origin (mobile)", async () => {
+        expect((await mint(CHROME_ORIGIN)).status).toEqual(200);
+        expect((await mint(CHROME_BETA_ORIGIN)).status).toEqual(200);
+        expect((await mint(FIREFOX_ORIGIN)).status).toEqual(200);
+        expect((await mint()).status).toEqual(200);
+      });
     });
   });
 

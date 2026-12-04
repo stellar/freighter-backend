@@ -13,6 +13,18 @@ export interface CoinbaseConfig {
   coinbaseApiSecret: string;
 }
 
+// Matched by shape, not ID: Firefox gives every install a random UUID, and
+// Chrome IDs differ across the store, beta, PR preview, and unpacked builds.
+// Websites can't send these schemes, which is what this guards against.
+export const EXTENSION_ORIGINS = [
+  /^chrome-extension:\/\/[a-p]{32}$/,
+  /^moz-extension:\/\/[0-9a-f-]{36}$/,
+];
+
+// Non-browser clients (the mobile app) send no Origin header and are allowed.
+export const isAllowedOnrampOrigin = (origin: string | undefined): boolean =>
+  origin === undefined || EXTENSION_ORIGINS.some((re) => re.test(origin));
+
 // Loopback, link-local, and unique-local (RFC1918 + IPv6 ULA) addresses.
 // Used to detect when the trustProxy chain is misconfigured — request.ip
 // resolving to one of these classes means Fastify never reached the real
