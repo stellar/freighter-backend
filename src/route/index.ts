@@ -48,6 +48,7 @@ import { getSdk } from "../helper/stellar";
 import { getUseMercury } from "../helper/mercury";
 import { getHttpRequestDurationLabels } from "../helper/metrics";
 import { mode } from "../helper/env";
+import { isValidIp, rateLimitKey } from "../helper/rate-limit";
 import {
   fetchOnrampSessionToken,
   isLikelyInternalIp,
@@ -129,6 +130,7 @@ export async function initApiServer(
     max: 3500,
     timeWindow: "1 minute",
     redis,
+    keyGenerator: rateLimitKey,
   });
 
   server.register(helmet, { global: true });
@@ -1549,6 +1551,16 @@ export async function initApiServer(
           // address, FREIGHTER_TRUST_PROXY_RANGE doesn't match the actual
           // proxy chain — refuse rather than issue an unbound session.
           const rawIp = request.ip;
+          if (!isValidIp(rawIp)) {
+            logger.warn(
+              { rawIp, socketRemote: request.socket.remoteAddress },
+              "onramp.token: request.ip is not a valid IP. No Coinbase session issued.",
+            );
+            return reply.code(400).send({
+              error:
+                "Could not determine client IP for Coinbase session binding",
+            });
+          }
           if (isLikelyInternalIp(rawIp)) {
             logger.warn(
               {

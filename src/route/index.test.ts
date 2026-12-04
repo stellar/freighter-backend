@@ -1379,6 +1379,72 @@ describe("API routes", () => {
     });
   });
 
+  describe("rate limit key", () => {
+    const remaining = async (
+      xff: string,
+      method = "GET",
+      path = "/ping",
+    ): Promise<{ status: number; remaining: string | null }> => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": xff,
+        },
+        ...(method === "POST"
+          ? { body: JSON.stringify({ address: "GFOO" }) }
+          : {}),
+      });
+      return {
+        status: response.status,
+        remaining: response.headers.get("x-ratelimit-remaining"),
+      };
+    };
+
+    let server: Awaited<ReturnType<typeof getDevServer>>;
+    let baseUrl: string;
+    beforeEach(async () => {
+      server = await getDevServer();
+      baseUrl = `http://localhost:${(server?.server?.address() as any).port}/api/v1`;
+    });
+    afterEach(async () => {
+      await server.close();
+    });
+
+    it("puts forwarded values that are not IPs in one shared bucket", async () => {
+      const first = await remaining("not-an-ip-1");
+      const second = await remaining("not-an-ip-2");
+      expect(Number(second.remaining)).toEqual(Number(first.remaining) - 1);
+    });
+
+    it("keeps separate buckets for distinct valid IPs", async () => {
+      const first = await remaining("203.0.113.1");
+      const second = await remaining("203.0.113.2");
+      expect(second.remaining).toEqual(first.remaining);
+    });
+
+    it("applies the shared bucket to the /onramp/token route limit", async () => {
+      const first = await remaining("not-an-ip-1", "POST", "/onramp/token");
+      const second = await remaining("not-an-ip-2", "POST", "/onramp/token");
+      expect(Number(second.remaining)).toEqual(Number(first.remaining) - 1);
+    });
+
+    it("returns 400 from /onramp/token without calling Coinbase when request.ip is not an IP", async () => {
+      const fetchSpy = jest.spyOn(OnrampHelpers, "fetchOnrampSessionToken");
+      try {
+        const { status } = await remaining(
+          "not-an-ip",
+          "POST",
+          "/onramp/token",
+        );
+        expect(status).toEqual(400);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+  });
+
   describe("/simulate-token-transfer", () => {
     const simResponse = "simulated xdr";
     const preparedTransactionXdr = "assembled tx xdr";
