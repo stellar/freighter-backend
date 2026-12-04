@@ -1436,6 +1436,7 @@ describe("API routes", () => {
     it.each([
       ["2001:db8::1", "2001:DB8:0::1"],
       ["203.0.113.5", "::ffff:203.0.113.5"],
+      ["::1.2.3.4", "::102:304"],
     ])("shares one bucket between %s and %s", async (a, b) => {
       const first = await send(a);
       const second = await send(b);

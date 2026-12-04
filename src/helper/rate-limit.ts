@@ -10,12 +10,14 @@ export const isValidIp = (ip: string): boolean =>
   isIP(ip) !== 0 && !ip.includes("%");
 
 // One key per address, however it is spelled (case, zero padding, IPv4-mapped IPv6).
+// URL canonicalizes IPv6 forms ipaddr.js 1.x can't parse (dotted tails like "::1.2.3.4").
 export const normalizeIp = (ip: string): string => {
+  const canonical =
+    isIP(ip) === 6 ? new URL(`http://[${ip}]`).hostname.slice(1, -1) : ip;
   try {
-    return ipaddr.process(ip).toString();
+    return ipaddr.process(canonical).toString();
   } catch {
-    // ipaddr.js 1.x can't parse some valid forms, e.g. "::1.2.3.4".
-    return ip.toLowerCase();
+    return canonical;
   }
 };
 
